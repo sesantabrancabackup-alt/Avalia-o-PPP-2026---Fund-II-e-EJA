@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Avaliação Institucional</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  html{-webkit-text-size-adjust:100%}
+  button,select,input,textarea,label{touch-action:manipulation}
+  body{overflow-wrap:break-word;margin:0;background:#eef3f1;color:#1c2b28;font:17px/1.55 'Atkinson Hyperlegible',Verdana,sans-serif}
+  header{background:#1f5c4a;color:#fff;border-bottom:8px solid #f2c94c;padding:28px 16px}
+  header div,main{max-width:680px;margin:auto}
+  h1{margin:0;font-size:1.7rem;line-height:1.2}
+  main{padding:20px 16px 60px}
+  .grupo{background:#fff;border-radius:6px;margin:0 0 16px;padding:18px;min-width:0}
+  .tit{font-weight:700;margin-bottom:10px}
+  label{display:block;padding:6px 0}
+  select,input[type=email],textarea{box-sizing:border-box;width:100%;font:inherit;padding:10px;border:1px solid #8aa39c;border-radius:4px}
+  textarea{margin-top:8px;min-height:44px}
+  .desc{white-space:pre-line;background:#fff8dc;border-left:6px solid #f2c94c;border-radius:4px;padding:14px 16px;margin:0 0 16px}
+  textarea.aberta{margin-top:0;min-height:120px}
+  button{font:inherit;font-weight:700;padding:12px 24px;border-radius:4px;border:2px solid #1f5c4a;background:#1f5c4a;color:#fff;margin-right:8px;cursor:pointer}
+  button.sec{background:none;color:#1f5c4a}
+  :focus-visible{outline:3px solid #b8860b}
+  #erro{color:#a3231b;font-weight:700}
+  progress{width:100%;accent-color:#1f5c4a}
+</style>
+</head>
+<body>
+<header><div><h1 id="titulo">Carregando…</h1><p id="tema"></p></div></header>
+<main>
+  <p id="aviso" class="desc" hidden>Recuperamos as respostas que você já tinha preenchido neste aparelho.
+    <button type="button" class="sec" onclick="zerar()">Começar do zero</button></p>
+  <progress id="barra" value="0" max="1" hidden></progress>
+  <div id="area"></div>
+  <p id="erro" role="alert"></p>
+  <div id="botoes"></div>
+</main>
+<script>
+// Cole entre as aspas o link do aplicativo da Web do Apps Script (termina em /exec).
+const API = 'https://script.google.com/macros/s/AKfycby2lN__TEEewCSjR3h5Tsehclm9ij0YWH0dfRn1g0akAXGIxXjcj2sZWR2v-CwOhjY3Eg/exec';
+
+let D, escola, paginas = [], atual = 0;
+const r = {respostas: {}, obs: {}, email: ''};
+let CH = null;
+const $ = id => document.getElementById(id);
+
+/** Rascunho salvo neste aparelho: se a página for atualizada, o progresso volta. */
+function salvar() {
+  try { if (CH) localStorage.setItem(CH, JSON.stringify({r, atual, t: Date.now()})); } catch (e) {}
+}
+function apagarRascunho() {
+  try { if (CH) localStorage.removeItem(CH); } catch (e) {}
+}
+function montarPaginas() {
+  const secoes = [...new Set(escola.perguntas.map(p => p.secao))];
+  paginas = secoes.map(s => ({titulo: s, perguntas: escola.perguntas.filter(p => p.secao === s)}));
+}
+function restaurar() {
+  try {
+    const s = JSON.parse(localStorage.getItem(CH) || 'null');
+    if (!s || !s.r || !s.r.nome || Date.now() - s.t > 7 * 24 * 3600 * 1000) return;
+    const e = D.escolas.find(x => x.nome === s.r.escola);
+    if (!e) return;
+    escola = e;
+    Object.assign(r, s.r);
+    montarPaginas();
+    if (s.atual >= 0 && s.atual < paginas.length) pagina(s.atual); else inicio();
+    $('aviso').hidden = false;
+  } catch (e) {}
+}
+function zerar() {
+  apagarRascunho();
+  escola = undefined; paginas = [];
+  Object.assign(r, {respostas: {}, obs: {}, email: '', escola: '', nome: ''});
+  $('aviso').hidden = true;
+  $('barra').hidden = true;
+  inicio();
+}
+function el(tag, props, ...filhos) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...filhos);
+  return e;
+}
+let seq = 0;
+const grupo = (titulo, ...f) => {
+  const id = 'g' + (++seq);
+  const d = el('div', {className: 'grupo'}, el('div', {className: 'tit', id: id, textContent: titulo}), ...f);
+  d.setAttribute('role', 'group');
+  d.setAttribute('aria-labelledby', id);
+  return d;
+};
+const botao = (texto, fn, classe) => el('button', {type: 'button', textContent: texto, onclick: fn, className: classe || ''});
+function lista(itens, valor, aoMudar) {
+  const s = el('select', {onchange: () => aoMudar(s.value)}, el('option', {value: '', textContent: 'Selecione'}),
+    ...itens.map(i => el('option', {value: i, textContent: i})));
+  s.value = valor || '';
+  return s;
+}
+
+/** Tira o foco do campo atual: no celular isso fecha o teclado antes de trocar a tela. */
+function desfocar() {
+  try { if (document.activeElement) document.activeElement.blur(); } catch (e) {}
+}
+
+/** Nome e e-mail (dependem da escola escolhida). Só esta parte é refeita ao trocar de escola. */
+function detalhes() {
+  const alvo = $('detalhes');
+  alvo.replaceChildren();
+  if (!escola) return;
+  alvo.append(grupo('Nome', lista(escola.pessoas, r.nome, v => r.nome = v)));
+  if (escola.email) alvo.append(grupo('E-mail',
+    el('input', {type: 'email', value: r.email, ariaLabel: 'E-mail', oninput: e => r.email = e.target.value.trim()})));
+}
+
+function inicio() {
+  atual = -1;
+  desfocar();
+  $('area').replaceChildren(el('p', {textContent: D.introducao}),
+    grupo('Escola', lista(D.escolas.map(e => e.nome), escola && escola.nome, v => {
+      escola = D.escolas.find(e => e.nome === v);
+      r.escola = v; r.nome = ''; r.respostas = {}; r.obs = {};
+      $('erro').textContent = '';
+      detalhes();
+    })),
+    el('div', {id: 'detalhes'}));
+  detalhes();
+  $('botoes').replaceChildren(botao('Começar', () => {
+    if (!escola || !r.nome || (escola.email && !/^\S+@\S+\.\S+$/.test(r.email)))
+      return $('erro').textContent = 'Preencha todos os campos para começar.';
+    montarPaginas();
+    if (!paginas.length) return $('erro').textContent = 'Esta escola ainda não tem perguntas cadastradas.';
+    pagina(0);
+  }));
+  $('erro').textContent = '';
+}
+
+function pagina(n) {
+  atual = n;
+  desfocar();
+  const p = paginas[n];
+  $('barra').hidden = false;
+  $('barra').max = paginas.length;
+  $('barra').value = n + 1;
+  $('erro').textContent = '';
+  const desc = D.descricoes && D.descricoes[p.titulo];
+  $('area').replaceChildren(el('h2', {textContent: p.titulo}),
+    ...(desc ? [el('p', {className: 'desc', textContent: desc})] : []),
+    ...p.perguntas.flatMap(q => [
+    ...(q.antes ? [el('p', {className: 'desc', textContent: q.antes})] : []),
+    grupo(
+    (escola.perguntas.indexOf(q) + 1) + '. ' + q.texto + (q.obrigatoria ? ' *' : ''),
+    q.aberta
+      // Pergunta aberta: apenas uma caixa de texto grande, sem opções e sem "Observação".
+      ? el('textarea', {className: 'aberta', placeholder: 'Digite sua resposta', ariaLabel: 'Sua resposta',
+          value: r.respostas[q.id] || '', oninput: e => r.respostas[q.id] = e.target.value})
+      : el('div', {}, ...q.opcoes.map(o => el('label', {},
+          el('input', {type: 'radio', name: 'q' + q.id, checked: r.respostas[q.id] === o, onchange: () => r.respostas[q.id] = o}), ' ' + o))),
+    ...(q.aberta ? [] : [el('textarea', {placeholder: 'Observação (opcional)', ariaLabel: 'Observação', value: r.obs[q.id] || '', oninput: e => r.obs[q.id] = e.target.value})])
+  )]));
+  const fim = n === paginas.length - 1;
+  $('botoes').replaceChildren(
+    botao('Voltar', () => n ? pagina(n - 1) : ($('barra').hidden = true, inicio()), 'sec'),
+    botao(fim ? 'Enviar avaliação' : 'Continuar', () => {
+      const falta = p.perguntas.find(q => q.obrigatoria && !String(r.respostas[q.id] || '').trim());
+      if (falta) return $('erro').textContent = 'Falta responder a pergunta ' + (escola.perguntas.indexOf(falta) + 1) + '.';
+      fim ? enviar() : pagina(n + 1);
+    }));
+  window.scrollTo(0, 0);
+  salvar();
+}
+
+/** Conversa com o Apps Script e devolve a resposta já convertida. */
+async function chamar(url, opcoes) {
+  let resposta;
+  try {
+    resposta = await (await fetch(url, opcoes)).json();
+  } catch (e) {
+    throw new Error('Falha na conexão. Verifique a internet e tente novamente.');
+  }
+  if (resposta.erro) throw new Error(resposta.erro);
+  return resposta;
+}
+
+function enviar() {
+  const botoes = $('botoes').querySelectorAll('button');
+  botoes.forEach(b => b.disabled = true);
+  $('erro').textContent = 'Enviando…';
+  // O tipo "text/plain" é necessário para o Apps Script aceitar o envio.
+  chamar(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(r)})
+    .then(() => {
+      apagarRascunho();
+      $('aviso').hidden = true;
+      $('area').replaceChildren(el('h2', {textContent: 'Avaliação enviada. Obrigado!'}));
+      $('botoes').replaceChildren();
+      $('erro').textContent = '';
+      $('barra').hidden = true;
+      window.scrollTo(0, 0);
+    })
+    .catch(e => { $('erro').textContent = e.message; botoes.forEach(b => b.disabled = false); });
+}
+
+chamar(API + '?acao=dados')
+  .then(d => {
+    D = d;
+    CH = 'avaliacao-' + d.ano;
+    $('titulo').textContent = 'Avaliação Final ' + d.ano;
+    $('tema').textContent = d.tema;
+    let tmr;
+    $('area').addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(salvar, 400); });
+    $('area').addEventListener('change', salvar);
+    inicio();
+    restaurar();
+  })
+  .catch(e => { $('titulo').textContent = 'Avaliação Institucional'; $('erro').textContent = 'Não foi possível carregar: ' + e.message; });
+</script>
+</body>
+</html>
